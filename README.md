@@ -351,6 +351,9 @@ Tab** for each configured tab, all prefixed with **Worktree Sessions:**.
   its title becomes the repository name.
 - Sessions are named from the Git common directory and the worktree path, so
   renaming a branch keeps its session.
+- Closing the last content pane also closes the worktree panel, the optional
+  Worktree Agents panel, and their tab. An open terminal, file, or other
+  content block keeps the tab open.
 - If a configured tab is closed, **Open \<name\> Tab** recreates it. Opening a
   one-pane tab whose program exited, such as a lazygit tab, starts the command
   again.

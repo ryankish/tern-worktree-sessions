@@ -697,7 +697,33 @@ local function show_current_repo(cx)
 	end
 end
 
+-- Track tabs that have had content so a panel deliberately opened on its
+-- own survives. Only these two blocks are sidebars; files and other plugin
+-- blocks count as content just like shells, including floating panes.
+local had_content = {}
+local function check_sidebar_tabs(cx)
+	local content, panels = {}, {}
+	for _, pane in cx.session:panes() do
+		local tab = pane.tab
+		if not tab then continue end
+		if pane.block == INVENTORY or pane.block == "worktree-agents.list" then
+			panels[tab] = panels[tab] or {}
+			table.insert(panels[tab], pane.pane)
+		else
+			content[tab] = true
+		end
+	end
+	local previous = had_content
+	had_content = content
+	for tab, ids in panels do
+		if previous[tab] and not content[tab] then
+			for _, id in ids do cx.layout:close(id) end
+		end
+	end
+end
+
 tern.on("window_start", function(cx)
+	check_sidebar_tabs(cx)
 	show_current_repo(cx)
 	maybe_auto_refresh(cx)
 end)
@@ -705,12 +731,14 @@ end)
 -- window_start is not replayed when an already-open window reloads the plugin.
 tern.timer(100, function(cx)
 	if cx then
+		check_sidebar_tabs(cx)
 		show_current_repo(cx)
 		maybe_auto_refresh(cx)
 	end
 end)
 
 tern.on("focus", function(_, cx)
+	check_sidebar_tabs(cx)
 	show_current_repo(cx)
 	maybe_auto_refresh(cx)
 end)
@@ -719,6 +747,7 @@ end)
 -- poll notices both a reconnect and Git changes while a pane stays focused.
 local function auto_poll(cx)
 	if cx then
+		check_sidebar_tabs(cx)
 		local current = cx.sessions:current()
 		if not initialized_sessions[current.id] then show_current_repo(cx) end
 		maybe_auto_refresh(cx)
@@ -730,6 +759,7 @@ tern.timer(AUTO_POLL_MS, auto_poll)
 -- A normal Tern pane split also starts a shell. Only the initiating window
 -- focuses its new pane, so this avoids sourcing twice in shared sessions.
 tern.on("pane_created", function(ev, cx)
+	check_sidebar_tabs(cx)
 	if initialized_shells[ev.pane] or cx.session:focused() ~= ev.pane then return end
 	local identity = session_identity(cx.sessions:current().name)
 	if not identity then return end
@@ -742,8 +772,9 @@ tern.on("pane_created", function(ev, cx)
 	end
 end)
 
-tern.on("pane_closed", function(ev)
+tern.on("pane_closed", function(ev, cx)
 	initialized_shells[ev.pane] = nil
+	check_sidebar_tabs(cx)
 end)
 
 tern.on("tab_created", function(ev, cx)
