@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- A worktree whose checkout has a Directory Sessions manifest
+  (`.tern/dir-sessions.json`) is handed to Directory Sessions: opening,
+  creating or discovering it opens its root workspace there instead of a
+  worktree session, and removing it tells Directory Sessions to close that
+  worktree's workspace sessions.
+
 ## 0.9.0
 
 ### Changed

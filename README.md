@@ -362,6 +362,13 @@ Tab** for each configured tab, all prefixed with **Worktree Sessions:**.
   those blocks aren't counted as the tab's content, and when **Open \<name\>
   Tab** brings back a tab's command, they return under the panel. A terminal
   split into the column is handled as before: the panel moves to its left.
+- **Directory Sessions checkouts.** A worktree whose checkout has
+  `.tern/dir-sessions.json` at its top belongs to the
+  Directory Sessions plugin, which gives each workspace directory its own
+  session. Opening, creating or discovering such a worktree opens its root
+  workspace there instead of a worktree session, and removing it closes its
+  workspace sessions. Without Directory Sessions installed, those links do
+  nothing.
 - **Remote hosts:** the panel runs Git on the host of the pane you opened it
   from. The plugin must be installed there. The layout comes from the machine
   running the Tern window. `setup_hook` is read on the worktree's host, so if

@@ -563,8 +563,24 @@ local function maybe_auto_refresh(cx)
 	last_visible_session = current.id
 end
 
+local function dir_sessions_installed(cx)
+	for _, block in cx.session:block_types() do
+		if block.kind == "dir-sessions.inventory" then return true end
+	end
+	return false
+end
+
 tern.route.link(function(link, cx)
-	local encoded_github = string.match(link.url, "^worktree%-sessions://github/([0-9a-f]+)$")
+	local url = link.url
+	-- A checkout handed to Directory Sessions (host.luau): when that plugin
+	-- isn't installed here, open its worktree session as before.
+	local enter_path, enter_common, enter_action = string.match(url,
+		"^dir%-sessions://enter/([0-9a-f]+)/([0-9a-f]+)/([a-z]+)$")
+	if enter_path then
+		if dir_sessions_installed(cx) then return nil end
+		url = "worktree-sessions://" .. enter_action .. "/" .. enter_common .. "/" .. enter_path
+	end
+	local encoded_github = string.match(url, "^worktree%-sessions://github/([0-9a-f]+)$")
 	if encoded_github then
 		local url = unhex(encoded_github)
 		if not url or #url > 4096 or not string.match(url, "^https://[^/%s]+/") then
@@ -598,10 +614,10 @@ tern.route.link(function(link, cx)
 		end
 		return { handled = true }
 	end
-	local encoded_refresh = string.match(link.url, "^worktree%-sessions://refresh/([0-9a-f]+)$")
+	local encoded_refresh = string.match(url, "^worktree%-sessions://refresh/([0-9a-f]+)$")
 	local force_pr = false
 	if not encoded_refresh then
-		encoded_refresh = string.match(link.url, "^worktree%-sessions://refresh%-pr/([0-9a-f]+)$")
+		encoded_refresh = string.match(url, "^worktree%-sessions://refresh%-pr/([0-9a-f]+)$")
 		force_pr = encoded_refresh ~= nil
 	end
 	if encoded_refresh then
@@ -614,11 +630,18 @@ tern.route.link(function(link, cx)
 		refresh_repo_inventories(cx, common_dir, link.pane, nil, force_pr)
 		return { handled = true }
 	end
-	local removed_common, removed_path, anchor_path = string.match(link.url,
+	local removed_common, removed_path, anchor_path = string.match(url,
 		"^worktree%-sessions://removed/([0-9a-f]+)/([0-9a-f]+)/([0-9a-f]+)$")
+	-- removed-quiet: a Directory Sessions checkout, which has no worktree session to find.
+	local quiet = false
+	if not removed_common then
+		removed_common, removed_path, anchor_path = string.match(url,
+			"^worktree%-sessions://removed%-quiet/([0-9a-f]+)/([0-9a-f]+)/([0-9a-f]+)$")
+		quiet = removed_common ~= nil
+	end
 	local stale_cleanup = false
 	if not removed_common then
-		removed_common, removed_path, anchor_path = string.match(link.url,
+		removed_common, removed_path, anchor_path = string.match(url,
 			"^worktree%-sessions://stale%-cleanup/([0-9a-f]+)/([0-9a-f]+)/([0-9a-f]+)$")
 		stale_cleanup = removed_common ~= nil
 	end
@@ -657,7 +680,7 @@ tern.route.link(function(link, cx)
 		elseif #matches > 1 then
 			cx:toast("error", "Worktree removed but sessions remain",
 				"More than one host has a matching session; close the unavailable sessions explicitly")
-		elseif not stale_cleanup then
+		elseif not stale_cleanup and not quiet then
 			cx:toast("error", "Worktree removed but session remains",
 				"Tern could not find its session in this window")
 		end
@@ -665,7 +688,7 @@ tern.route.link(function(link, cx)
 		if stale_cleanup then cx:toast("success", "Closed unavailable worktree session", path) end
 		return { handled = true }
 	end
-	local action, encoded_common, encoded_path = string.match(link.url,
+	local action, encoded_common, encoded_path = string.match(url,
 		"^worktree%-sessions://([a-z]+)/([0-9a-f]+)/([0-9a-f]+)$")
 	if action ~= "switch" and action ~= "created" then return nil end
 	local common_dir, path = unhex(encoded_common), unhex(encoded_path)

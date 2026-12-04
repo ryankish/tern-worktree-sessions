@@ -4,6 +4,28 @@ local setup_policy = require("./setup_policy")
 local github_pr = require("./github_pr")
 local paths = require("./paths")
 local hex, within = paths.hex, paths.within
+
+-- A checkout with a Directory Sessions manifest belongs to Directory Sessions:
+-- its sessions are per workspace, so a worktree is handed to it instead of
+-- getting a worktree session of its own.
+local DIR_SESSIONS_MANIFEST = "/.tern/dir-sessions.json"
+
+local function dir_sessions_managed(path)
+	local ok, exists = pcall(tern.fs.exists, path .. DIR_SESSIONS_MANIFEST)
+	return ok and exists == true
+end
+
+-- Opens the worktree at `path`: its worktree session (`action` is switch or
+-- created), or its Directory Sessions root workspace.
+local function open_worktree(state, cx, action, path)
+	if dir_sessions_managed(path) then
+		-- The common dir and action let window.luau open a worktree session
+		-- after all when Directory Sessions isn't installed.
+		cx:open("dir-sessions://enter/" .. hex(path) .. "/" .. hex(state.common_dir) .. "/" .. action)
+	else
+		cx:open("worktree-sessions://" .. action .. "/" .. hex(state.common_dir) .. "/" .. hex(path))
+	end
+end
 local ui = tern.ui
 
 local function alive(pane)
@@ -138,7 +160,7 @@ local function finish_created(state, cx)
 		cx:toast(completed and "success" or "info",
 			completed and "Worktree setup complete" or "Worktree setup skipped", created.path)
 	else
-		cx:open("worktree-sessions://created/" .. hex(state.common_dir) .. "/" .. hex(created.path))
+		open_worktree(state, cx, "created", created.path)
 	end
 end
 
@@ -418,6 +440,8 @@ local function remove_worktree(state, cx)
 			end
 			state.progress = "Removing worktree…"
 			cx:render()
+			-- Known before the checkout and its manifest are gone.
+			local managed = dir_sessions_managed(target.path)
 			tern.process.run({ "git", "-C", anchor.path, "worktree", "remove", "--", target.path },
 				{ timeout_ms = 600000 }, function(result)
 					if not alive(cx.pane) then return end
@@ -433,8 +457,17 @@ local function remove_worktree(state, cx)
 					state.error = nil
 					state.cwd = anchor.path
 					cx:save()
-					cx:open("worktree-sessions://removed/" .. hex(state.common_dir) .. "/"
-						.. hex(target.path) .. "/" .. hex(anchor.path))
+					if managed then
+						-- Directory Sessions closes its sessions there; no worktree
+						-- session is expected, so this one stays quiet if none is found.
+						cx:open("dir-sessions://worktree-removed/" .. hex(target.path) .. "/"
+							.. hex(dir_sessions_managed(anchor.path) and anchor.path or ""))
+						cx:open("worktree-sessions://removed-quiet/" .. hex(state.common_dir) .. "/"
+							.. hex(target.path) .. "/" .. hex(anchor.path))
+					else
+						cx:open("worktree-sessions://removed/" .. hex(state.common_dir) .. "/"
+							.. hex(target.path) .. "/" .. hex(anchor.path))
+					end
 					refresh(state, cx)
 				end)
 		end)
@@ -536,7 +569,7 @@ refresh = function(state, cx, force_pr)
 						local entry = active_worktree(state)
 						if entry and not entry.bare and not entry.prunable
 							and tern.fs.exists(entry.path) then
-							cx:open("worktree-sessions://switch/" .. hex(state.common_dir) .. "/" .. hex(entry.path))
+							open_worktree(state, cx, "switch", entry.path)
 						end
 					end
 					cx:save()
@@ -1027,7 +1060,7 @@ tern.block.define("inventory", {
 			local entry = index and state.entries[index]
 			if entry and state.mode ~= "remove" and state.mode ~= "remove_confirm"
 				and not state.error and not entry.prunable and not entry.bare and state.common_dir then
-				cx:open("worktree-sessions://switch/" .. hex(state.common_dir) .. "/" .. hex(entry.path))
+				open_worktree(state, cx, "switch", entry.path)
 			end
 		elseif ev.act == "pr_action" then
 			local index = tonumber(ev.value)
