@@ -272,7 +272,32 @@ local function pane_spec(path, count, split, ratio, i)
 	}
 end
 
-local function initialize(cx, session, path, starter)
+-- A new session opens with a starter tab, closed once the configured tabs
+-- exist. The tabs may come later than the call that made the session (the
+-- host not connected yet, or a tick that got there first), so the starter is
+-- remembered until then; it closes only while still untouched: an unnamed
+-- tab holding one shell that has run nothing.
+local pending_starters = {}
+
+local function retire_starter(cx, session_id, focus_tab)
+	local starter = pending_starters[session_id]
+	if not starter then return end
+	pending_starters[session_id] = nil
+	local info = cx.session:pane(starter)
+	if not info or info.block or info.running or info.last or not info.tab then return end
+	local tab_info = nil
+	for _, tab in cx.session:tabs() do
+		if tab.id == info.tab then tab_info = tab; break end
+	end
+	if not tab_info or tab_info.session ~= session_id or tab_info.name then return end
+	local tree = cx.session:layout(info.tab)
+	if not tree or not tree.root.pane then return end
+	cx.layout:close(starter)
+	local layout = focus_tab and cx.session:layout(focus_tab)
+	if layout then cx.layout:focus(layout.focus) end
+end
+
+local function initialize(cx, session, path)
 	local host = cx.hosts:current()
 	if host.state ~= "connected" then return end
 	-- After the starter pane closes, focus the first tab that isn't pinned.
@@ -297,18 +322,18 @@ local function initialize(cx, session, path, starter)
 			end
 		end
 	end
-	if starter then
-		cx.layout:close(starter)
-		local focus = focus_tab or pinned_tab
-		local layout = focus and cx.session:layout(focus)
-		if layout then cx.layout:focus(layout.focus) end
-	end
+	retire_starter(cx, session.id, focus_tab or pinned_tab)
 	keep_pinned_last(cx, session.id)
 end
 
 local function ensure_initialized(cx, session, path, starter)
-	if initialized_sessions[session.id] then return end
-	initialize(cx, session, path, starter)
+	if starter then pending_starters[session.id] = starter end
+	if initialized_sessions[session.id] then
+		local first = config.tabs[1]
+		retire_starter(cx, session.id, first and named_tab(cx, session.id, first.name))
+		return
+	end
+	initialize(cx, session, path)
 	for _, tab_config in config.tabs do
 		if not named_tab(cx, session.id, tab_config.name) then return end
 	end
@@ -455,7 +480,7 @@ local function switch_to(cx, common_dir, path)
 	local session = cx.sessions:create({ name = name, cwd = path })
 	local starter = nil
 	for _, tab in cx.session:tabs() do
-		if tab.session == session.id then starter = tab.pane; break end
+		if tab.session == session.id and not tab.name then starter = tab.pane; break end
 	end
 	set_repo(repo_from_session(name))
 	ensure_initialized(cx, session, path, starter)
