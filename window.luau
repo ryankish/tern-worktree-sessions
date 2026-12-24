@@ -15,6 +15,19 @@ local last_visible_session = nil
 local last_host_id = nil
 local last_host_state = nil
 
+-- Sends a panel an event. A panel whose program ended (it can, after a host
+-- restart or a window reattaching) raises "no program runs in that pane",
+-- which would abort the whole handler; such a panel of ours is closed
+-- instead, and the next pass makes a new one.
+local function tell(cx, pane, ev)
+	local ok, err = pcall(cx.session.event, cx.session, pane, ev)
+	if ok then return true end
+	if string.find(tostring(err), "no program runs", 1, true) then
+		pcall(cx.layout.close, cx.layout, pane)
+	end
+	return false
+end
+
 local function inventory_launch(path, host_name, host_kind)
 	return { cwd = path, block = "worktree-sessions.inventory", args = { path, host_name, "", host_kind } }
 end
@@ -149,9 +162,14 @@ local function ensure_inventories(cx, session_id, path)
 			end
 			if nav then
 				if not host_kind_sent[nav] then
-					cx.session:event(nav, { ev = "action", act = "host_kind", value = host.kind })
-					host_kind_sent[nav] = true
+					if tell(cx, nav, { ev = "action", act = "host_kind", value = host.kind }) then
+						host_kind_sent[nav] = true
+					else
+						nav = nil
+					end
 				end
+			end
+			if nav then
 				if not column and content[1] then
 					cx.layout:move(nav, content[1], "left", { focus = false })
 					local tab_config = config.tab(tab.name)
@@ -189,11 +207,11 @@ local function open_inventory(cx, intent)
 	for _, existing in cx.session:panes() do
 		if existing.block == "worktree-sessions.inventory" and existing.tab == tab then
 			cx.layout:focus(existing.pane)
-			if intent then
-				cx.session:event(existing.pane, { ev = "action", act = intent,
-					cwd = info and info.cwd or nil })
+			if not intent or tell(cx, existing.pane, { ev = "action", act = intent,
+				cwd = info and info.cwd or nil }) then
+				return
 			end
-			return
+			break
 		end
 	end
 	if not info or not info.cwd or info.cwd == "" then
@@ -540,17 +558,19 @@ local function refresh_repo_inventories(cx, common_dir, source_pane, visible_ses
 	local force_pending = force_pr
 	for _, pane in cx.session:panes() do
 		if tabs[pane.tab] and pane.block == "worktree-sessions.inventory" then
-			cx.session:event(pane.pane, { ev = "action", act = "managed_paths", value = paths })
-			cx.session:event(pane.pane, { ev = "action", act = "refresh", force_pr = force_pending })
-			force_pending = false
+			if tell(cx, pane.pane, { ev = "action", act = "managed_paths", value = paths }) then
+				tell(cx, pane.pane, { ev = "action", act = "refresh", force_pr = force_pending })
+				force_pending = false
+			end
 			refreshed[pane.pane] = true
 		end
 	end
 	if source_pane and not refreshed[source_pane] then
 		local source = cx.session:pane(source_pane)
 		if source and source.block == "worktree-sessions.inventory" then
-			cx.session:event(source_pane, { ev = "action", act = "managed_paths", value = paths })
-			cx.session:event(source_pane, { ev = "action", act = "refresh", force_pr = force_pending })
+			if tell(cx, source_pane, { ev = "action", act = "managed_paths", value = paths }) then
+				tell(cx, source_pane, { ev = "action", act = "refresh", force_pr = force_pending })
+			end
 		end
 	end
 	last_refresh_at = tern.now()
