@@ -15,17 +15,14 @@ local last_visible_session = nil
 local last_host_id = nil
 local last_host_state = nil
 
--- Sends a panel an event. A panel whose program ended (it can, after a host
--- restart or a window reattaching) raises "no program runs in that pane",
--- which would abort the whole handler; such a panel of ours is closed
--- instead, and the next pass makes a new one.
+-- Sends a panel an event. Tern raises "no program runs in that pane" for a
+-- panel it hasn't started in this window yet (right after the window
+-- reattaches to its host, for a while) as well as for one whose program
+-- ended; either way the event is skipped rather than aborting the whole
+-- handler. The panel is never closed for it: a fresh window says this about
+-- panels that are fine.
 local function tell(cx, pane, ev)
-	local ok, err = pcall(cx.session.event, cx.session, pane, ev)
-	if ok then return true end
-	if string.find(tostring(err), "no program runs", 1, true) then
-		pcall(cx.layout.close, cx.layout, pane)
-	end
-	return false
+	return (pcall(cx.session.event, cx.session, pane, ev))
 end
 
 local function inventory_launch(path, host_name, host_kind)
@@ -207,11 +204,10 @@ local function open_inventory(cx, intent)
 	for _, existing in cx.session:panes() do
 		if existing.block == "worktree-sessions.inventory" and existing.tab == tab then
 			cx.layout:focus(existing.pane)
-			if not intent or tell(cx, existing.pane, { ev = "action", act = intent,
-				cwd = info and info.cwd or nil }) then
-				return
+			if intent then
+				tell(cx, existing.pane, { ev = "action", act = intent, cwd = info and info.cwd or nil })
 			end
-			break
+			return
 		end
 	end
 	if not info or not info.cwd or info.cwd == "" then
