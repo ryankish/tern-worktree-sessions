@@ -66,10 +66,18 @@ end
 
 local INVENTORY = "worktree-sessions.inventory"
 
-local function tab_panes(cx, tab_id)
+-- The tab's tiled panes by id. Read through the tab's layout and per-pane
+-- lookups: cx.session:panes() costs every pane of the window, which is
+-- several hundred in a big one, and this runs for every tab.
+local function tab_panes(cx, tab_id, tree)
+	tree = tree or cx.session:layout(tab_id)
 	local panes = {}
-	for _, pane in cx.session:panes() do
-		if pane.tab == tab_id then panes[pane.pane] = pane end
+	if not tree then return panes end
+	local ids = {}
+	leaves(tree.root, ids)
+	for _, id in ids do
+		local info = cx.session:pane(id)
+		if info then panes[id] = info end
 	end
 	return panes
 end
@@ -134,7 +142,7 @@ local function ensure_inventories(cx, session_id, path)
 			if not layout then continue end
 			local ordered = {}
 			leaves(layout.root, ordered)
-			local panes = tab_panes(cx, tab.id)
+			local panes = tab_panes(cx, tab.id, layout)
 			local nav = nil
 			for _, pane in ordered do
 				local info = panes[pane]
